@@ -133,6 +133,15 @@ public class HomeView extends View {
             "............",
     };
 
+    static final String[] EYE = {
+            "..xxxxx..",
+            ".x.....x.",
+            "x..xxx..x",
+            "x..xxx..x",
+            ".x.....x.",
+            "..xxxxx..",
+    };
+
     static final String[] LENS = {
             ".xxx...",
             "x...x..",
@@ -365,14 +374,15 @@ public class HomeView extends View {
     static final int MI_DESKTOP = 5;
     static final int MI_CUSTOMIZE = 6;
     static final int MI_NEWGROUP = 7;
-    static final int MI_NAME = 8;
-    static final int MI_CLOCK = 9;
-    static final int MI_HOME = 10;
-    static final int MI_CREDITS = 11;
-    static final int MENU_COUNT = 12;
+    static final int MI_HIDDEN = 8;
+    static final int MI_NAME = 9;
+    static final int MI_CLOCK = 10;
+    static final int MI_HOME = 11;
+    static final int MI_CREDITS = 12;
+    static final int MENU_COUNT = 13;
 
-    static final int MAX_FAVS = 27;
-    static final int MAX_GROUP = 12;
+    static final int MAX_FAVS = 100000;  // the main menu takes as many apps as you like
+    static final int MAX_GROUP = 100000;
     static final int T_MSEARCH = 17;
 
     // ------------------------------------------------------------------- state
@@ -395,6 +405,7 @@ public class HomeView extends View {
     private int use24h; // -1 system, 0 = 12h, 1 = 24h
     private boolean clockMin, menuMin, useWallpaper;
     private final List<String> favKeys = new ArrayList<>();
+    private final java.util.Set<String> hidden = new java.util.LinkedHashSet<>();
     private int favPageCount = 1;
 
     private final List<AppEntry> essentials = new ArrayList<>();
@@ -465,6 +476,7 @@ public class HomeView extends View {
         menuMin = prefs.getBoolean("menuMin", false);
         useWallpaper = prefs.getBoolean("wallpaper", true);
         loadFavs();
+        for (String k : prefs.getString("hidden", "").split("\n")) if (!k.isEmpty()) hidden.add(k);
 
         gestures = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -746,6 +758,7 @@ public class HomeView extends View {
             boolean already = favKeys.contains(keyOf(a));
             if (!already) { opts.add(tr("Add to menu ♥", "Adicionar ao menu ♥")); ids.add(6); }
             opts.add(tr("Add to a group…", "Adicionar a um grupo…")); ids.add(9);
+            if (a.component != null) { opts.add(tr("Hide app", "Ocultar app")); ids.add(15); }
         }
         if (a.favIndex >= 0) {
             if (a.favIndex > 0) { opts.add(tr("◀ Move left", "◀ Mover p/ esquerda")); ids.add(3); }
@@ -815,6 +828,9 @@ public class HomeView extends View {
                                 break;
                             case 13:
                                 renameGroup(a.groupId);
+                                break;
+                            case 15:
+                                hideApp(keyOf(a));
                                 break;
                             case 14:
                                 deleteGroup(a.groupId, null);
@@ -905,6 +921,7 @@ public class HomeView extends View {
         favPageCount = pages.size();
         cur = new ArrayList<>();
         for (AppEntry a : apps) {
+            if (hidden.contains(a.key)) continue;
             if (cur.size() == per) {
                 pages.add(cur);
                 cur = new ArrayList<>();
@@ -1188,13 +1205,16 @@ public class HomeView extends View {
                 closeMenu();
                 launch(new Intent(Settings.ACTION_HOME_SETTINGS));
                 break;
+            case MI_HIDDEN:
+                openHidden();
+                break;
             case MI_CREDITS:
                 closeMenu();
                 new AlertDialog.Builder(getContext())
                         .setTitle("LALA Home ♥")
                         .setMessage(tr(
-                                "A cozy pixel launcher.\n\nFont: VT323 by Peter Hull (SIL Open Font License).\nPixel art & code: made with love.\n\nTips:\n• swipe left/right to change pages\n• long-press an app to customize the menu\n• _ or x minimizes a window to the taskbar\n• swipe up (or tap the magnifier) to search apps\n• swipe down to open notifications\n• tap the cat ♥",
-                                "Um launcher pixel aconchegante.\n\nFonte: VT323 de Peter Hull (SIL Open Font License).\nPixel art e código: feitos com carinho.\n\nDicas:\n• deslize para os lados para trocar de página\n• segure um app para personalizar o menu\n• _ ou x minimiza a janela para a barra de baixo\n• deslize para cima (ou toque na lupa) para pesquisar apps\n• deslize para baixo para abrir as notificações\n• toque no gatinho ♥"))
+                                "A cozy pixel launcher.\n\nFont: VT323 by Peter Hull (SIL Open Font License).\nPixel art & code: made with love.\n\nTips:\n• swipe left/right to change pages\n• long-press an app to customize the menu or hide it\n• _ or x minimizes a window to the taskbar\n• swipe up (or tap the magnifier) to search apps\n• swipe down to open notifications\n• tap the cat ♥",
+                                "Um launcher pixel aconchegante.\n\nFonte: VT323 de Peter Hull (SIL Open Font License).\nPixel art e código: feitos com carinho.\n\nDicas:\n• deslize para os lados para trocar de página\n• segure um app para personalizar o menu ou ocultá-lo\n• _ ou x minimiza a janela para a barra de baixo\n• deslize para cima (ou toque na lupa) para pesquisar apps\n• deslize para baixo para abrir as notificações\n• toque no gatinho ♥"))
                         .setPositiveButton("OK", null)
                         .show();
                 break;
@@ -1751,6 +1771,7 @@ public class HomeView extends View {
         items[MI_CUSTOMIZE] = tr("Customize menu…", "Personalizar menu…");
         items[MI_HOME] = tr("Home app…", "App de início…");
         items[MI_CREDITS] = tr("Credits", "Créditos");
+        items[MI_HIDDEN] = tr("Hidden apps", "Apps ocultos") + " (" + hidden.size() + ")…";
 
         float ts = 22 * sp;
         for (int i = 0; i < MENU_COUNT; i++) {
@@ -2077,7 +2098,7 @@ public class HomeView extends View {
                 if (g != null) pool.add(g);
             }
         }
-        pool.addAll(apps);
+        for (AppEntry a : apps) if (!hidden.contains(a.key)) pool.add(a);
         String alias = ALIASES.get(q);
         for (AppEntry e : pool) {
             int s = matchScore(q, e.label);
@@ -2528,7 +2549,7 @@ public class HomeView extends View {
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
         int p = Math.round(10 * d);
         lp.setMargins(p, p, p, 0);
-        frame.addView(gv, lp);
+        frame.addView(scroller(gv), lp);
         final android.app.Dialog dlg = showPixelDialog(frame, false);
         popupView = gv;
         popupTitle = title;
@@ -2664,6 +2685,184 @@ public class HomeView extends View {
             int a = e.getActionMasked();
             if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) && pressedT != -1) {
                 pressedT = -1;
+                invalidate();
+            }
+            return true;
+        }
+    }
+
+    // ========================================================== hidden apps
+
+    private void saveHidden() {
+        prefs.edit().putString("hidden", TextUtils.join("\n", hidden)).apply();
+        rebuildPages();
+        invalidate();
+    }
+
+    private void hideApp(String key) {
+        hidden.add(key);
+        saveHidden();
+        toast(tr("app hidden — see Start → Hidden apps", "app oculto — veja em Start → Apps ocultos"));
+    }
+
+    private void unhideApp(String key) {
+        hidden.remove(key);
+        saveHidden();
+    }
+
+    private List<AppEntry> hiddenEntries() {
+        List<AppEntry> out = new ArrayList<>();
+        for (AppEntry a : apps) if (hidden.contains(a.key)) out.add(a);
+        return out;
+    }
+
+    /** Wraps a tall view so long lists scroll inside the pixel window. */
+    private View scroller(View content) {
+        android.widget.ScrollView sv = new android.widget.ScrollView(getContext()) {
+            @Override
+            protected void onMeasure(int ws, int hs) {
+                int max = Math.round(H * 0.72f);
+                if (max <= 0) max = Math.round(560 * d);
+                super.onMeasure(ws, MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST));
+            }
+        };
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sv.addView(content);
+        return sv;
+    }
+
+    void openHidden() {
+        closeMenu();
+        dismissPopup();
+        final TitleView title = new TitleView(tr("hidden apps", "apps ocultos"), theme.title1, EYE, theme.line);
+        android.widget.LinearLayout frame = windowFrame(title);
+        HiddenView hv = new HiddenView();
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        int p = Math.round(10 * d);
+        lp.setMargins(p, p, p, 0);
+        frame.addView(scroller(hv), lp);
+        final android.app.Dialog dlg = showPixelDialog(frame, false);
+        popupView = hv;
+        popupTitle = title;
+        title.onClose = new Runnable() {
+            @Override
+            public void run() {
+                dlg.dismiss();
+            }
+        };
+    }
+
+    /** List of hidden apps, each with "open" and "show" buttons. */
+    final class HiddenView extends View {
+        List<AppEntry> items = new ArrayList<>();
+        int pressedRow = -1, pressedBtn = -1; // btn 0 = open, 1 = show
+        final GestureDetector gd;
+
+        HiddenView() {
+            super(HomeView.this.getContext());
+            gd = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
+                @Override
+                public boolean onDown(MotionEvent e) {
+                    pressedRow = row(e.getY());
+                    pressedBtn = btn(e.getX());
+                    invalidate();
+                    return true;
+                }
+
+                @Override
+                public boolean onSingleTapUp(MotionEvent e) {
+                    int r = row(e.getY()), b = btn(e.getX());
+                    pressedRow = pressedBtn = -1;
+                    invalidate();
+                    if (r < 0 || r >= items.size()) return true;
+                    AppEntry a = items.get(r);
+                    if (b == 1) {
+                        unhideApp(a.key);
+                        toast(tr("app is visible again ♥", "o app voltou a aparecer ♥"));
+                        refresh();
+                    } else {
+                        dismissPopup();
+                        launchApp(a);
+                    }
+                    return true;
+                }
+            });
+            refresh();
+        }
+
+        void refresh() {
+            items = hiddenEntries();
+            requestLayout();
+            invalidate();
+        }
+
+        float rowH() {
+            return 52 * d;
+        }
+
+        float btnW() {
+            return 74 * d;
+        }
+
+        int row(float y) {
+            int r = (int) (y / rowH());
+            return r >= 0 && r < items.size() ? r : -1;
+        }
+
+        int btn(float x) {
+            float right = getWidth();
+            if (x >= right - btnW()) return 1;
+            if (x >= right - 2 * btnW() - 6 * d) return 0;
+            return -1; // the rest of the row also opens the app
+        }
+
+        @Override
+        protected void onMeasure(int ws, int hs) {
+            int rows = Math.max(1, items.size());
+            setMeasuredDimension(MeasureSpec.getSize(ws), Math.round(rows * rowH() + 4 * d));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float ts = 22 * sp, bs = 19 * sp;
+            int faded = blend(theme.line, theme.win, 0.5f);
+            if (items.isEmpty()) {
+                RectF r = new RectF(0, 0, getWidth(), rowH());
+                label(c, tr("no hidden apps — long-press an app", "nenhum app oculto — segure um app"),
+                        getWidth() / 2f, baseline(r, bs), bs, faded, Paint.Align.CENTER);
+                return;
+            }
+            for (int i = 0; i < items.size(); i++) {
+                AppEntry a = items.get(i);
+                RectF r = new RectF(0, i * rowH(), getWidth(), (i + 1) * rowH());
+                float is = 34 * d;
+                RectF ib = new RectF(r.left + 4 * d, r.centerY() - is / 2, r.left + 4 * d + is, r.centerY() + is / 2);
+                drawIcon(c, ib, a, i % 2 == 0 ? theme.iconA : theme.iconB);
+                RectF bShow = new RectF(r.right - btnW(), r.top + 8 * d, r.right - 2 * u, r.bottom - 8 * d);
+                RectF bOpen = new RectF(bShow.left - 6 * d - btnW(), bShow.top, bShow.left - 6 * d, bShow.bottom);
+                box(c, bOpen, theme.title1, pressedRow == i && pressedBtn == 0, false);
+                box(c, bShow, theme.win, pressedRow == i && pressedBtn == 1, false);
+                label(c, tr("open", "abrir"), bOpen.centerX(), baseline(bOpen, bs), bs, theme.line, Paint.Align.CENTER);
+                label(c, tr("show", "mostrar"), bShow.centerX(), baseline(bShow, bs), bs, theme.line, Paint.Align.CENTER);
+                float tx = ib.right + 10 * d;
+                text.setTextSize(ts);
+                CharSequence l = TextUtils.ellipsize(a.label, text, bOpen.left - 8 * d - tx, TextUtils.TruncateAt.END);
+                int col = pressedRow == i && pressedBtn < 0 ? faded : theme.line;
+                label(c, l.toString(), tx, baseline(r, ts), ts, col, Paint.Align.LEFT);
+                if (i < items.size() - 1) {
+                    rect(c, r.left, r.bottom - u / 2f, r.right, r.bottom + u / 2f, blend(theme.win, theme.line, 0.12f));
+                }
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            gd.onTouchEvent(e);
+            int a = e.getActionMasked();
+            if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) && pressedRow >= 0) {
+                pressedRow = pressedBtn = -1;
                 invalidate();
             }
             return true;

@@ -95,6 +95,9 @@ public class ScreenshotTest {
                         + "com.example.whatsapp/com.example.whatsapp.Main\ngrp:jogos\ness:7")
                 .putString("grp:jogos:name", "Jogos")
                 .putString("grp:jogos:apps", games)
+                .putString("hidden", "com.example.tiktok/com.example.tiktok.Main\n"
+                        + "com.example.netflix/com.example.netflix.Main\n"
+                        + "com.example.uber/com.example.uber.Main")
                 .commit();
 
         activity = Robolectric.buildActivity(MainActivity.class).setup().get();
@@ -252,6 +255,11 @@ public class ScreenshotTest {
         save(render(false), "search-typo.png");
         d.dismiss();
 
+        call("openHidden");
+        save(render(false), "hidden.png");
+        ((Dialog) get("popup")).dismiss();
+
+        // long-press menu of an app in the app list
         home.openGroup("jogos");
         save(render(false), "group.png");
         ((Dialog) get("popup")).dismiss();

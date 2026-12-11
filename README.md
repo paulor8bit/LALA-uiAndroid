@@ -15,12 +15,20 @@ de tarefas com botão **Start**, como um computador antigo dentro do celular.
 ## Recursos
 
 ### 🗂 Menu personalizável e grupos
-Coloque no menu os apps que quiser: toque no **+** para adicionar, ou segure um app para
+Coloque no menu quantos apps quiser, sem limite: toque no **+** para adicionar, ou segure um app para
 **trocar, renomear, mover ou remover**. Crie **grupos** (pastas) como "Jogos" ou "Trabalho"
 pelo menu Start → *Novo grupo…*, ou segurando um app → *Mover para um grupo…*.
 
 <p align="center">
   <img src="docs/group.png" width="270" alt="Grupo aberto">
+</p>
+
+### 🙈 Ocultar apps
+Na lista de aplicativos, segure um app → **Ocultar app**. Ele some da lista e da pesquisa e
+vai para Start → **Apps ocultos**, onde você ainda pode **abrir** o app ou **mostrar** de novo.
+
+<p align="center">
+  <img src="docs/hidden.png" width="270" alt="Janela de apps ocultos">
 </p>
 
 ### 🔍 Pesquisa que entende erro de digitação
