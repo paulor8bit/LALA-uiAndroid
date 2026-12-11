@@ -78,6 +78,10 @@ Sem Gradle, apenas com pacotes do Ubuntu:
     apt-get install android-sdk-platform-23 aapt apksigner zipalign dalvik-exchange
     ./build.sh    # gera LALA-Home.apk
 
+**Release automática:** na aba **Actions** → *Release APK* → **Run workflow**, o GitHub
+compila o APK e publica (ou atualiza) a Release `v<versão>` com o `LALA-Home.apk` anexado.
+A versão vem de `android:versionName` no `AndroidManifest.xml`; enviar uma tag `v*` também dispara.
+
 `keystore/debug.jks` é uma chave de depuração (senha `android`) mantida no repositório para
 que novas versões possam ser instaladas por cima da anterior.
 

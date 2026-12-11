@@ -1,0 +1,63 @@
+# Builds LALA-Home.apk and publishes it as a GitHub Release.
+#
+# Run it from the Actions tab ("Release APK" → "Run workflow"), or push a tag like v1.3.
+# The release tag is v<versionName> from AndroidManifest.xml (or the pushed tag).
+# If that release already exists, its APK is replaced.
+name: Release APK
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Android build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq android-sdk-platform-23 aapt apksigner zipalign dalvik-exchange zip
+
+      - name: Build APK
+        run: ./build.sh
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -o 'android:versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then TAG="$GITHUB_REF_NAME"; else TAG="v$VERSION"; fi
+
+          cat > notes.md <<NOTES
+          LALA Home $VERSION, a cozy pixel-style Android launcher (Android 6.0+).
+
+          **Install:** download \`LALA-Home.apk\` below, open it on your phone (allow installs from
+          unknown sources), press Home and choose **LALA Home → Always**.
+
+          **Instalar:** baixe o \`LALA-Home.apk\` abaixo, abra no celular (permita "instalar de fontes
+          desconhecidas"), aperte Home e escolha **LALA Home → Sempre**.
+
+          Built from commit $GITHUB_SHA.
+          NOTES
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" LALA-Home.apk --clobber
+            echo "Updated the APK of existing release $TAG"
+          else
+            gh release create "$TAG" LALA-Home.apk \
+              --target "$GITHUB_SHA" \
+              --title "LALA Home $VERSION" \
+              --notes-file notes.md \
+              --latest
+            echo "Created release $TAG"
+          fi
