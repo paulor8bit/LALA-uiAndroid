@@ -1,2 +1,4 @@
 build/
 *.apk
+tools/screenshots/target/
+*.idsig
