@@ -118,6 +118,31 @@ public class HomeView extends View {
             "..xxx..",
     };
 
+    static final String[] FOLDER = {
+            "............",
+            "............",
+            ".xxxx.......",
+            ".x..xxxxxxx.",
+            ".x........x.",
+            ".xxxxxxxxxx.",
+            ".x........x.",
+            ".x........x.",
+            ".x........x.",
+            ".xxxxxxxxxx.",
+            "............",
+            "............",
+    };
+
+    static final String[] LENS = {
+            ".xxx...",
+            "x...x..",
+            "x...x..",
+            "x...x..",
+            ".xxxx..",
+            "....xx.",
+            ".....xx",
+    };
+
     static final String[] PLUS = {
             "............",
             "............",
@@ -303,6 +328,8 @@ public class HomeView extends View {
         String key;          // "ess:N" or a flattened component name
         int favIndex = -1;   // position in the custom menu, -1 if not a favorite
         boolean addTile;     // the "+" slot at the end of the custom menu
+        String groupId;      // non-null for a group (folder) tile
+        String inGroup;      // the group this entry is shown inside, if any
         ResolveInfo info;
         Bitmap icon;
         boolean iconLoading;
@@ -330,19 +357,23 @@ public class HomeView extends View {
     static final int T_TILE = 100;
     static final int T_MENU_ITEM = 1000;
 
-    static final int MI_SETTINGS = 0;
-    static final int MI_THEME = 1;
-    static final int MI_BACKGROUND = 2;
-    static final int MI_WALLPAPER = 3;
-    static final int MI_DESKTOP = 4;
-    static final int MI_CUSTOMIZE = 5;
-    static final int MI_NAME = 6;
-    static final int MI_CLOCK = 7;
-    static final int MI_HOME = 8;
-    static final int MI_CREDITS = 9;
-    static final int MENU_COUNT = 10;
+    static final int MI_SEARCH = 0;
+    static final int MI_SETTINGS = 1;
+    static final int MI_THEME = 2;
+    static final int MI_BACKGROUND = 3;
+    static final int MI_WALLPAPER = 4;
+    static final int MI_DESKTOP = 5;
+    static final int MI_CUSTOMIZE = 6;
+    static final int MI_NEWGROUP = 7;
+    static final int MI_NAME = 8;
+    static final int MI_CLOCK = 9;
+    static final int MI_HOME = 10;
+    static final int MI_CREDITS = 11;
+    static final int MENU_COUNT = 12;
 
     static final int MAX_FAVS = 27;
+    static final int MAX_GROUP = 12;
+    static final int T_MSEARCH = 17;
 
     // ------------------------------------------------------------------- state
 
@@ -390,7 +421,7 @@ public class HomeView extends View {
     private final RectF rBar = new RectF(), rStart = new RectF(), rBack = new RectF(), rNext = new RectF();
     private final RectF rDots = new RectF(), rBattery = new RectF(), rName = new RectF();
     private final RectF rPopup = new RectF();
-    private final RectF rMMin = new RectF(), rMClose = new RectF();
+    private final RectF rMMin = new RectF(), rMClose = new RectF(), rMSearch = new RectF();
     private final RectF rTaskClock = new RectF(), rTaskMenu = new RectF();
     private final RectF[] rItems = new RectF[MENU_COUNT];
     private float tileW, tileH, gap;
@@ -477,6 +508,11 @@ public class HomeView extends View {
                     goPage(page + (dx < 0 ? 1 : -1));
                     return true;
                 }
+                if (-dy > 80 * d && Math.abs(dy) > Math.abs(dx) * 1.5f) {
+                    pressed = T_NONE;
+                    openSearch();
+                    return true;
+                }
                 if (dy > 80 * d && Math.abs(dy) > Math.abs(dx) * 1.5f) {
                     pressed = T_NONE;
                     expandNotifications();
@@ -515,7 +551,9 @@ public class HomeView extends View {
     }
 
     void onHomePressed() {
-        if (menuOpen) {
+        if (popup != null) {
+            dismissPopup();
+        } else if (menuOpen) {
             closeMenu();
         } else {
             goPage(0);
@@ -611,12 +649,23 @@ public class HomeView extends View {
     }
 
     private static String keyOf(AppEntry a) {
+        if (a.groupId != null) return "grp:" + a.groupId;
         return a.essential >= 0 ? "ess:" + a.essential : a.component.flattenToString();
     }
 
     /** Builds the entry shown in the custom menu for a stored key, or null if the app is gone. */
     private AppEntry resolveFav(String key, int index) {
         AppEntry src = null;
+        if (key.startsWith("grp:")) {
+            String gid = key.substring(4);
+            if (!prefs.contains("grp:" + gid + ":name")) return null;
+            AppEntry g = new AppEntry();
+            g.groupId = gid;
+            g.key = key;
+            g.favIndex = index;
+            g.label = groupName(gid);
+            return g;
+        }
         if (key.startsWith("ess:")) {
             try {
                 int n = Integer.parseInt(key.substring(4));
@@ -683,15 +732,26 @@ public class HomeView extends View {
     private void showTileOptions(final AppEntry a) {
         final List<String> opts = new ArrayList<>();
         final List<Integer> ids = new ArrayList<>();
-        if (a.favIndex >= 0) {
+        if (a.groupId != null) {
+            opts.add(tr("Open", "Abrir")); ids.add(11);
+            opts.add(tr("Choose apps…", "Escolher apps…")); ids.add(12);
+            opts.add(tr("Rename…", "Renomear…")); ids.add(13);
+        } else if (a.inGroup != null) {
+            opts.add(tr("Remove from group", "Remover do grupo")); ids.add(10);
+        } else if (a.favIndex >= 0) {
             opts.add(tr("Swap app…", "Trocar app…")); ids.add(1);
             opts.add(tr("Rename…", "Renomear…")); ids.add(2);
-            if (a.favIndex > 0) { opts.add(tr("◀ Move left", "◀ Mover p/ esquerda")); ids.add(3); }
-            if (a.favIndex < favKeys.size() - 1) { opts.add(tr("Move right ▶", "Mover p/ direita ▶")); ids.add(4); }
-            opts.add(tr("Remove from menu", "Remover do menu")); ids.add(5);
+            opts.add(tr("Move to a group…", "Mover para um grupo…")); ids.add(8);
         } else {
             boolean already = favKeys.contains(keyOf(a));
             if (!already) { opts.add(tr("Add to menu ♥", "Adicionar ao menu ♥")); ids.add(6); }
+            opts.add(tr("Add to a group…", "Adicionar a um grupo…")); ids.add(9);
+        }
+        if (a.favIndex >= 0) {
+            if (a.favIndex > 0) { opts.add(tr("◀ Move left", "◀ Mover p/ esquerda")); ids.add(3); }
+            if (a.favIndex < favKeys.size() - 1) { opts.add(tr("Move right ▶", "Mover p/ direita ▶")); ids.add(4); }
+            if (a.groupId != null) { opts.add(tr("Delete group", "Apagar grupo")); ids.add(14); }
+            else { opts.add(tr("Remove from menu", "Remover do menu")); ids.add(5); }
         }
         if (a.component != null) { opts.add(tr("App info", "Informações do app")); ids.add(7); }
         if (opts.isEmpty()) return;
@@ -734,6 +794,30 @@ public class HomeView extends View {
                             case 7:
                                 launch(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                         Uri.parse("package:" + a.component.getPackageName())));
+                                break;
+                            case 8:
+                                addToGroup(a.key, true);
+                                break;
+                            case 9:
+                                addToGroup(keyOf(a), false);
+                                break;
+                            case 10: {
+                                List<String> ks = groupKeys(a.inGroup);
+                                ks.remove(a.key);
+                                setGroupKeys(a.inGroup, ks);
+                                break;
+                            }
+                            case 11:
+                                openGroup(a.groupId);
+                                break;
+                            case 12:
+                                editGroupApps(a.groupId);
+                                break;
+                            case 13:
+                                renameGroup(a.groupId);
+                                break;
+                            case 14:
+                                deleteGroup(a.groupId, null);
                                 break;
                             default:
                                 break;
@@ -872,6 +956,7 @@ public class HomeView extends View {
                         a.icon = fb;
                         if (fb != null && a.key != null) iconCache.put(a.key, fb);
                         invalidate();
+                        if (popupView != null) popupView.invalidate();
                     }
                 });
             }
@@ -934,6 +1019,10 @@ public class HomeView extends View {
     }
 
     private void launchApp(AppEntry a) {
+        if (a.groupId != null) {
+            openGroup(a.groupId);
+            return;
+        }
         if (a.essential >= 0) {
             launchEssential(a.essential);
             return;
@@ -1016,6 +1105,9 @@ public class HomeView extends View {
             case T_TASK_CLOCK:
                 setMinimized(!clockMin, menuMin);
                 break;
+            case T_MSEARCH:
+                openSearch();
+                break;
             case T_MMIN:
             case T_MCLOSE:
             case T_TASK_MENU:
@@ -1034,6 +1126,20 @@ public class HomeView extends View {
 
     private void menuAction(int item) {
         switch (item) {
+            case MI_SEARCH:
+                openSearch();
+                break;
+            case MI_NEWGROUP:
+                closeMenu();
+                createGroup(new GroupCallback() {
+                    @Override
+                    public void onGroup(String gid) {
+                        if (menuMin) setMinimized(clockMin, false);
+                        goPage(Math.max(0, favPageCount - 1));
+                        editGroupApps(gid);
+                    }
+                });
+                break;
             case MI_SETTINGS:
                 closeMenu();
                 launch(new Intent(Settings.ACTION_SETTINGS));
@@ -1087,8 +1193,8 @@ public class HomeView extends View {
                 new AlertDialog.Builder(getContext())
                         .setTitle("LALA Home ♥")
                         .setMessage(tr(
-                                "A cozy pixel launcher.\n\nFont: VT323 by Peter Hull (SIL Open Font License).\nPixel art & code: made with love.\n\nTips:\n• swipe left/right to change pages\n• long-press an app to customize the menu\n• _ or x minimizes a window to the taskbar\n• swipe down to open notifications\n• tap the cat ♥",
-                                "Um launcher pixel aconchegante.\n\nFonte: VT323 de Peter Hull (SIL Open Font License).\nPixel art e código: feitos com carinho.\n\nDicas:\n• deslize para os lados para trocar de página\n• segure um app para personalizar o menu\n• _ ou x minimiza a janela para a barra de baixo\n• deslize para baixo para abrir as notificações\n• toque no gatinho ♥"))
+                                "A cozy pixel launcher.\n\nFont: VT323 by Peter Hull (SIL Open Font License).\nPixel art & code: made with love.\n\nTips:\n• swipe left/right to change pages\n• long-press an app to customize the menu\n• _ or x minimizes a window to the taskbar\n• swipe up (or tap the magnifier) to search apps\n• swipe down to open notifications\n• tap the cat ♥",
+                                "Um launcher pixel aconchegante.\n\nFonte: VT323 de Peter Hull (SIL Open Font License).\nPixel art e código: feitos com carinho.\n\nDicas:\n• deslize para os lados para trocar de página\n• segure um app para personalizar o menu\n• _ ou x minimiza a janela para a barra de baixo\n• deslize para cima (ou toque na lupa) para pesquisar apps\n• deslize para baixo para abrir as notificações\n• toque no gatinho ♥"))
                         .setPositiveButton("OK", null)
                         .show();
                 break;
@@ -1193,6 +1299,7 @@ public class HomeView extends View {
         rMClose.set(rMenuTitle.right - 6 * d - bs, rMenuTitle.centerY() - bs / 2,
                 rMenuTitle.right - 6 * d, rMenuTitle.centerY() + bs / 2);
         rMMin.set(rMClose.left - 6 * d - bs, rMClose.top, rMClose.left - 6 * d, rMClose.bottom);
+        rMSearch.set(rMMin.left - 6 * d - bs, rMMin.top, rMMin.left - 6 * d, rMMin.bottom);
         float gp = 10 * d;
         rGrid.set(rMenu.left + gp, rMenuTitle.bottom + gp, rMenu.right - gp, rMenu.bottom - gp);
 
@@ -1254,7 +1361,8 @@ public class HomeView extends View {
             if (rDate.contains(x, y)) return T_DATE;
         }
         if (!menuMin) {
-            if (grow(rMMin, 6 * d).contains(x, y)) return T_MMIN;
+            if (grow(rMMin, 3 * d).contains(x, y)) return T_MMIN;
+            if (grow(rMSearch, 3 * d).contains(x, y)) return T_MSEARCH;
             if (grow(rMClose, 6 * d).contains(x, y)) return T_MCLOSE;
             if (rMenuTitle.contains(x, y)) return T_MENU_TITLE;
         }
@@ -1520,9 +1628,12 @@ public class HomeView extends View {
         String title = page >= firstAppPage() ? tr("apps", "apps") : "menu";
         drawWindowTitle(c, rMenuTitle, title, theme.title2, false);
         winButtons(c, rMMin, rMClose, pressed == T_MMIN, pressed == T_MCLOSE);
+        box(c, rMSearch, theme.win, pressed == T_MSEARCH, false);
+        float lp = Math.max(1, (float) Math.floor(rMSearch.width() / 11f));
+        art(c, LENS, rMSearch.centerX() - 3.5f * lp, rMSearch.centerY() - 3.5f * lp, lp, theme.line);
         if (pages.size() > 1) {
             float ts = 18 * sp;
-            label(c, (page + 1) + "/" + pages.size(), rMMin.left - 8 * d,
+            label(c, (page + 1) + "/" + pages.size(), rMSearch.left - 8 * d,
                     baseline(rMenuTitle, ts), ts, theme.line, Paint.Align.RIGHT);
         }
         if (page >= pages.size()) return;
@@ -1546,6 +1657,7 @@ public class HomeView extends View {
         float ns = 18 * sp;
         if (!a.addTile) label(c, String.valueOf(idx + 1), r.left + 7 * d, r.top + 6 * d + ns * 0.7f, ns, theme.line, Paint.Align.LEFT);
 
+        float tileW = r.width();
         float labelSize = Math.min(19 * sp, tileW / 6.2f);
         float iconS = Math.min(tileW * 0.40f, r.height() - labelSize - 26 * d);
         iconS = Math.max(iconS, 24 * d);
@@ -1558,21 +1670,7 @@ public class HomeView extends View {
         RectF ib = new RectF(r.centerX() - iconS / 2, top, r.centerX() + iconS / 2, top + iconS);
 
         int iconBg = (idx % 2 == 0) ? theme.iconA : theme.iconB;
-        if (a.addTile) {
-            box(c, ib, theme.win, true, false);
-            art(c, PLUS, ib.left + 2 * cell, ib.top + 2 * cell, cell, blend(theme.line, theme.win, 0.35f));
-        } else if (a.essential >= 0) {
-            box(c, ib, iconBg, false, false);
-            art(c, ICONS[a.essential], ib.left + 2 * cell, ib.top + 2 * cell, cell, theme.line);
-        } else {
-            if (a.icon == null) {
-                loadIcon(a);
-                box(c, ib, iconBg, false, false);
-            } else {
-                c.drawBitmap(a.icon, null, new Rect(Math.round(ib.left), Math.round(ib.top),
-                        Math.round(ib.right), Math.round(ib.bottom)), bmpPaint);
-            }
-        }
+        drawIcon(c, ib, a, iconBg);
 
         text.setTextSize(labelSize);
         CharSequence lbl = TextUtils.ellipsize(a.label, text, r.width() - 10 * d, TextUtils.TruncateAt.END);
@@ -1639,6 +1737,8 @@ public class HomeView extends View {
         drawWindowTitle(c, title, "start", theme.title1, false);
 
         String[] items = new String[MENU_COUNT];
+        items[MI_SEARCH] = tr("Search…", "Pesquisar…");
+        items[MI_NEWGROUP] = tr("New group…", "Novo grupo…");
         items[MI_SETTINGS] = tr("Settings…", "Ajustes…");
         items[MI_THEME] = tr("Theme: ", "Tema: ") + theme.name;
         items[MI_NAME] = tr("Name: ", "Nome: ") + userName;
@@ -1669,6 +1769,904 @@ public class HomeView extends View {
                 rect(c, r.left + 6 * d, r.bottom - u / 2f, r.right - 6 * d, r.bottom + u / 2f,
                         blend(theme.win, theme.line, 0.12f));
             }
+        }
+    }
+
+    // ================================================================ groups
+
+    private String groupName(String gid) {
+        return prefs.getString("grp:" + gid + ":name", tr("group", "grupo"));
+    }
+
+    private List<String> groupKeys(String gid) {
+        List<String> out = new ArrayList<>();
+        String s = prefs.getString("grp:" + gid + ":apps", "");
+        for (String k : s.split("\n")) if (!k.isEmpty()) out.add(k);
+        return out;
+    }
+
+    private void setGroupKeys(String gid, List<String> keys) {
+        prefs.edit().putString("grp:" + gid + ":apps", TextUtils.join("\n", keys)).apply();
+        rebuildPages();
+        invalidate();
+        if (popupView != null) {
+            popupView.requestLayout();
+            popupView.invalidate();
+        }
+    }
+
+    private List<AppEntry> groupEntries(String gid) {
+        List<AppEntry> out = new ArrayList<>();
+        for (String k : groupKeys(gid)) {
+            if (k.startsWith("grp:")) continue;
+            AppEntry e = resolveFav(k, -1);
+            if (e != null) {
+                e.inGroup = gid;
+                out.add(e);
+            }
+        }
+        return out;
+    }
+
+    interface GroupCallback {
+        void onGroup(String gid);
+    }
+
+    /** Asks for a name and creates a new group tile at the end of the menu. */
+    private void createGroup(final GroupCallback cb) {
+        if (favKeys.size() >= MAX_FAVS) {
+            toast(tr("menu is full", "o menu está cheio"));
+            return;
+        }
+        final EditText et = new EditText(getContext());
+        et.setSingleLine(true);
+        et.setHint(tr("e.g. Games", "ex.: Jogos"));
+        et.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16)});
+        new AlertDialog.Builder(getContext())
+                .setTitle(tr("New group", "Novo grupo"))
+                .setView(et)
+                .setPositiveButton(tr("Create", "Criar"), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String name = et.getText().toString().trim();
+                        if (name.isEmpty()) name = tr("group", "grupo");
+                        String gid = Long.toString(System.currentTimeMillis(), 36);
+                        prefs.edit().putString("grp:" + gid + ":name", name)
+                                .putString("grp:" + gid + ":apps", "").apply();
+                        favKeys.add("grp:" + gid);
+                        saveFavs();
+                        if (cb != null) cb.onGroup(gid);
+                    }
+                })
+                .setNegativeButton(tr("Cancel", "Cancelar"), null)
+                .show();
+    }
+
+    /** Lets the user tick which apps belong to a group. */
+    private void editGroupApps(final String gid) {
+        final List<String> labels = new ArrayList<>();
+        final List<String> keys = allChoiceKeys(labels);
+        final List<String> current = groupKeys(gid);
+        final boolean[] checked = new boolean[keys.size()];
+        for (int i = 0; i < keys.size(); i++) checked[i] = current.contains(keys.get(i));
+        new AlertDialog.Builder(getContext())
+                .setTitle(groupName(gid))
+                .setMultiChoiceItems(labels.toArray(new CharSequence[0]), checked,
+                        new DialogInterface.OnMultiChoiceClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which, boolean isChecked) {
+                                checked[which] = isChecked;
+                            }
+                        })
+                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        List<String> out = new ArrayList<>();
+                        // keep the existing order, then append the newly ticked ones
+                        for (String k : current) {
+                            int i = keys.indexOf(k);
+                            if (i < 0 || checked[i]) out.add(k);
+                        }
+                        for (int i = 0; i < keys.size(); i++) {
+                            if (checked[i] && !out.contains(keys.get(i))) out.add(keys.get(i));
+                        }
+                        if (out.size() > MAX_GROUP) {
+                            toast(tr("a group holds up to " + MAX_GROUP + " apps",
+                                    "um grupo cabe até " + MAX_GROUP + " apps"));
+                            out = out.subList(0, MAX_GROUP);
+                        }
+                        setGroupKeys(gid, new ArrayList<>(out));
+                    }
+                })
+                .setNegativeButton(tr("Cancel", "Cancelar"), null)
+                .show();
+    }
+
+    private void addToGroup(final String key, final boolean moveFromMenu) {
+        final List<String> gids = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (String k : favKeys) {
+            if (k.startsWith("grp:")) {
+                gids.add(k.substring(4));
+                names.add("▣ " + groupName(k.substring(4)));
+            }
+        }
+        names.add(tr("+ New group…", "+ Novo grupo…"));
+        final GroupCallback put = new GroupCallback() {
+            @Override
+            public void onGroup(String gid) {
+                List<String> ks = groupKeys(gid);
+                if (ks.contains(key)) return;
+                if (ks.size() >= MAX_GROUP) {
+                    toast(tr("group is full", "o grupo está cheio"));
+                    return;
+                }
+                ks.add(key);
+                if (moveFromMenu) {
+                    favKeys.remove(key);
+                    prefs.edit().putString("favs", TextUtils.join("\n", favKeys)).apply();
+                }
+                setGroupKeys(gid, ks);
+                toast(tr("added to ", "adicionado a ") + groupName(gid) + " ♥");
+            }
+        };
+        new AlertDialog.Builder(getContext())
+                .setTitle(tr("Choose a group", "Escolha um grupo"))
+                .setItems(names.toArray(new CharSequence[0]), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which < gids.size()) put.onGroup(gids.get(which));
+                        else createGroup(put);
+                    }
+                })
+                .show();
+    }
+
+    private void renameGroup(final String gid) {
+        final EditText et = new EditText(getContext());
+        et.setSingleLine(true);
+        String cur = groupName(gid);
+        et.setText(cur);
+        et.setSelection(cur.length());
+        et.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16)});
+        new AlertDialog.Builder(getContext())
+                .setTitle(tr("Rename group", "Renomear grupo"))
+                .setView(et)
+                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String s = et.getText().toString().trim();
+                        if (!s.isEmpty()) prefs.edit().putString("grp:" + gid + ":name", s).apply();
+                        rebuildPages();
+                        invalidate();
+                        if (popupView != null) popupView.invalidate();
+                        if (popupTitle != null) {
+                            popupTitle.name = groupName(gid);
+                            popupTitle.invalidate();
+                        }
+                    }
+                })
+                .setNegativeButton(tr("Cancel", "Cancelar"), null)
+                .show();
+    }
+
+    private void deleteGroup(final String gid, final Runnable after) {
+        new AlertDialog.Builder(getContext())
+                .setTitle(tr("Delete group?", "Apagar grupo?"))
+                .setMessage(tr("The apps stay installed.", "Os apps continuam instalados."))
+                .setPositiveButton(tr("Delete", "Apagar"), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        favKeys.remove("grp:" + gid);
+                        prefs.edit().remove("grp:" + gid + ":name").remove("grp:" + gid + ":apps").apply();
+                        saveFavs();
+                        if (after != null) after.run();
+                    }
+                })
+                .setNegativeButton(tr("Cancel", "Cancelar"), null)
+                .show();
+    }
+
+    // ================================================================ search
+
+    static String norm(String s) {
+        String n = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD);
+        n = n.replaceAll("\\p{M}+", "");
+        return n.toLowerCase(Locale.ROOT).trim();
+    }
+
+    /** Optimal-string-alignment distance (Levenshtein + swapped neighbours). */
+    static int editDistance(String a, String b) {
+        int n = a.length(), m = b.length();
+        int[][] dp = new int[n + 1][m + 1];
+        for (int i = 0; i <= n; i++) dp[i][0] = i;
+        for (int j = 0; j <= m; j++) dp[0][j] = j;
+        for (int i = 1; i <= n; i++) {
+            for (int j = 1; j <= m; j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                int v = Math.min(Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1), dp[i - 1][j - 1] + cost);
+                if (i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)) {
+                    v = Math.min(v, dp[i - 2][j - 2] + 1);
+                }
+                dp[i][j] = v;
+            }
+        }
+        return dp[n][m];
+    }
+
+    /**
+     * How well {@code label} matches the (normalised) query. Higher is better;
+     * below 0 means no match. Scores under 400 are "close" (typo-tolerant) matches.
+     */
+    static int matchScore(String q, String label) {
+        String l = norm(label);
+        if (q.isEmpty() || l.isEmpty()) return -1;
+        if (l.equals(q)) return 1000;
+        if (l.startsWith(q)) return 900 - Math.min(50, l.length() - q.length());
+        String[] words = l.split("[\\s\\-_.:&/]+");
+        StringBuilder initials = new StringBuilder();
+        for (String w : words) {
+            if (w.isEmpty()) continue;
+            initials.append(w.charAt(0));
+            if (w.startsWith(q)) return 800;
+        }
+        int idx = l.indexOf(q);
+        if (idx >= 0) return 700 - Math.min(50, idx);
+        String compact = l.replaceAll("[^\\p{L}\\p{N}]", "");
+        if (compact.contains(q.replaceAll("[^\\p{L}\\p{N}]", ""))) return 680;
+        if (q.length() >= 2 && initials.toString().startsWith(q)) return 650;
+        // all letters in order ("ytb" -> "youtube")
+        if (q.length() >= 3) {
+            int pos = 0, gaps = 0, last = -1;
+            for (int i = 0; i < q.length() && pos >= 0; i++) {
+                int f = compact.indexOf(q.charAt(i), pos);
+                if (f < 0) pos = -1;
+                else {
+                    if (last >= 0 && f != last + 1) gaps++;
+                    last = f;
+                    pos = f + 1;
+                }
+            }
+            if (pos >= 0) return Math.max(410, 600 - gaps * 25);
+        }
+        // typo tolerance: compare with every word, the whole name, and their prefixes
+        int allowed = q.length() <= 2 ? 0 : q.length() <= 4 ? 1 : q.length() <= 7 ? 2 : 3;
+        if (allowed == 0) return -1;
+        int best = Integer.MAX_VALUE;
+        List<String> cands = new ArrayList<>();
+        Collections.addAll(cands, words);
+        cands.add(compact);
+        for (String c : cands) {
+            if (c.isEmpty()) continue;
+            best = Math.min(best, editDistance(q, c));
+            if (c.length() > q.length()) {
+                best = Math.min(best, editDistance(q, c.substring(0, q.length())));
+                best = Math.min(best, editDistance(q, c.substring(0, Math.min(c.length(), q.length() + 1))));
+            }
+        }
+        if (best <= allowed) return 380 - best * 60;
+        return -1;
+    }
+
+    /** Popular nicknames people type for apps. */
+    static final java.util.Map<String, String> ALIASES = new java.util.HashMap<>();
+
+    static {
+        String[] pairs = {"zap", "whatsapp", "zapzap", "whatsapp", "wpp", "whatsapp", "wa", "whatsapp",
+                "yt", "youtube", "insta", "instagram", "ig", "instagram", "face", "facebook", "fb", "facebook",
+                "tt", "tiktok", "tw", "twitter", "x", "twitter", "gmaps", "maps", "mapa", "maps",
+                "config", "settings", "ajustes", "settings", "camera", "camera", "foto", "fotos",
+                "fotos", "galeria", "calc", "calculadora", "nubank", "nubank", "insta", "instagram"};
+        for (int i = 0; i + 1 < pairs.length; i += 2) ALIASES.put(pairs[i], pairs[i + 1]);
+    }
+
+    static final class Hit {
+        AppEntry entry;
+        int score;
+    }
+
+    private List<Hit> search(String query) {
+        String q = norm(query);
+        List<Hit> hits = new ArrayList<>();
+        if (q.isEmpty()) return hits;
+        List<AppEntry> pool = new ArrayList<>();
+        for (AppEntry e : essentials) pool.add(e);
+        for (String k : favKeys) {
+            if (k.startsWith("grp:")) {
+                AppEntry g = resolveFav(k, -1);
+                if (g != null) pool.add(g);
+            }
+        }
+        pool.addAll(apps);
+        String alias = ALIASES.get(q);
+        for (AppEntry e : pool) {
+            int s = matchScore(q, e.label);
+            if (alias != null && norm(e.label).replace(" ", "").contains(alias)) s = Math.max(s, 950);
+            if (e.component != null) {
+                // also try the package name, e.g. "whatsapp" for "com.whatsapp"
+                String pkg = e.component.getPackageName();
+                int ps = matchScore(q, pkg.substring(pkg.lastIndexOf('.') + 1));
+                s = Math.max(s, ps > 0 ? ps - 120 : ps);
+            }
+            if (s > 0) {
+                Hit h = new Hit();
+                h.entry = e;
+                h.score = s;
+                hits.add(h);
+            }
+        }
+        final Collator col = Collator.getInstance();
+        col.setStrength(Collator.PRIMARY);
+        Collections.sort(hits, new Comparator<Hit>() {
+            @Override
+            public int compare(Hit a, Hit b) {
+                if (a.score != b.score) return b.score - a.score;
+                return col.compare(a.entry.label, b.entry.label);
+            }
+        });
+        return hits;
+    }
+
+    private void openStoreSearch(String q) {
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(q)));
+        try {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            launch(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/search?q=" + Uri.encode(q) + "&c=apps")));
+        }
+    }
+
+    // ======================================================== pixel dialogs
+
+    private View popupView;
+    private TitleView popupTitle;
+    private android.app.Dialog popup;
+
+    /** Background drawable that paints the same chunky bevelled box as the home screen. */
+    final class BoxDrawable extends Drawable {
+        final int color;
+        final boolean sunken, shadow;
+
+        BoxDrawable(int color, boolean sunken, boolean shadow) {
+            this.color = color;
+            this.sunken = sunken;
+            this.shadow = shadow;
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            RectF r = new RectF(getBounds());
+            if (shadow) {
+                r.right -= 2 * u;
+                r.bottom -= 2 * u;
+            }
+            box(c, r, color, sunken, shadow);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+        }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter cf) {
+        }
+
+        @Override
+        public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** A window title bar with an "x" button. */
+    final class TitleView extends View {
+        String name;
+        final int color;
+        final String[] icon;
+        final int iconColor;
+        final RectF rx = new RectF();
+        boolean down;
+        Runnable onClose;
+
+        TitleView(String name, int color, String[] icon, int iconColor) {
+            super(HomeView.this.getContext());
+            this.name = name;
+            this.color = color;
+            this.icon = icon;
+            this.iconColor = iconColor;
+        }
+
+        @Override
+        protected void onMeasure(int ws, int hs) {
+            setMeasuredDimension(MeasureSpec.getSize(ws), Math.round(30 * d));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            RectF t = new RectF(0, 0, getWidth(), getHeight());
+            rect(c, t.left, t.top, t.right, t.bottom, color);
+            rect(c, t.left, t.top, t.right, t.top + u, blend(color, theme.light, 0.5f));
+            rect(c, t.left, t.bottom - u, t.right, t.bottom, theme.line);
+            float px = Math.max(1, Math.round(2 * d));
+            float ix = 9 * d;
+            int rowsArt = icon.length;
+            art(c, icon, ix, t.centerY() - rowsArt * px / 2f, px, iconColor);
+            float ts = 22 * sp;
+            label(c, name, ix + icon[0].length() * px + 8 * d, baseline(t, ts), ts, theme.line, Paint.Align.LEFT);
+            float bs = getHeight() - 10 * d;
+            rx.set(getWidth() - 6 * d - bs, t.centerY() - bs / 2, getWidth() - 6 * d, t.centerY() + bs / 2);
+            box(c, rx, theme.win, down, false);
+            xGlyph(c, rx);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            boolean in = grow(rx, 8 * d).contains(e.getX(), e.getY());
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    down = in;
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (down && in && onClose != null) onClose.run();
+                    down = false;
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    down = false;
+                    invalidate();
+                    return true;
+                default:
+                    return true;
+            }
+        }
+    }
+
+    private void xGlyph(Canvas c, RectF r) {
+        float s = r.width() * 0.25f;
+        for (float k = -s; k <= s; k += u) {
+            rect(c, r.centerX() + k, r.centerY() + k, r.centerX() + k + u, r.centerY() + k + u, theme.line);
+            rect(c, r.centerX() + k, r.centerY() - k, r.centerX() + k + u, r.centerY() - k + u, theme.line);
+        }
+    }
+
+    private android.widget.LinearLayout windowFrame(TitleView title) {
+        android.widget.LinearLayout frame = new android.widget.LinearLayout(getContext());
+        frame.setOrientation(android.widget.LinearLayout.VERTICAL);
+        frame.setBackground(new BoxDrawable(theme.win, false, true));
+        frame.setPadding(u, u, u + 2 * u, Math.round(10 * d) + 2 * u);
+        frame.addView(title);
+        return frame;
+    }
+
+    private android.app.Dialog showPixelDialog(View frame, boolean top) {
+        final android.app.Dialog dlg = new android.app.Dialog(getContext());
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        android.widget.FrameLayout wrap = new android.widget.FrameLayout(getContext());
+        int m = Math.round(10 * d);
+        wrap.setPadding(m, top ? Math.round(36 * d) : m, m, m);
+        wrap.addView(frame);
+        dlg.setContentView(wrap);
+        android.view.Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(top ? android.view.Gravity.TOP : android.view.Gravity.CENTER);
+            w.setDimAmount(0.3f);
+        }
+        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                if (popup == dlg) {
+                    popup = null;
+                    popupView = null;
+                    popupTitle = null;
+                }
+            }
+        });
+        popup = dlg;
+        dlg.show();
+        return dlg;
+    }
+
+    private void dismissPopup() {
+        if (popup != null) popup.dismiss();
+    }
+
+    /** Draws an app's icon (pixel art, group folder or pixelated real icon) in box {@code ib}. */
+    private void drawIcon(Canvas c, RectF ib, AppEntry a, int iconBg) {
+        float cell = Math.max(1, (float) Math.floor(ib.width() / 16f));
+        if (a.addTile) {
+            box(c, ib, theme.win, true, false);
+            art(c, PLUS, ib.left + 2 * cell, ib.top + 2 * cell, cell, blend(theme.line, theme.win, 0.35f));
+        } else if (a.groupId != null) {
+            box(c, ib, theme.accent, false, false);
+            art(c, FOLDER, ib.left + 2 * cell, ib.top + 2 * cell, cell, theme.line);
+        } else if (a.essential >= 0) {
+            box(c, ib, iconBg, false, false);
+            art(c, ICONS[a.essential], ib.left + 2 * cell, ib.top + 2 * cell, cell, theme.line);
+        } else if (a.icon == null) {
+            loadIcon(a);
+            box(c, ib, iconBg, false, false);
+        } else {
+            c.drawBitmap(a.icon, null, new Rect(Math.round(ib.left), Math.round(ib.top),
+                    Math.round(ib.right), Math.round(ib.bottom)), bmpPaint);
+        }
+    }
+
+    // ----------------------------------------------------------- search.exe
+
+    void openSearch() {
+        closeMenu();
+        dismissPopup();
+        TitleView title = new TitleView("search.exe", theme.title1, LENS, theme.line);
+        android.widget.LinearLayout frame = windowFrame(title);
+
+        final EditText et = new EditText(getContext());
+        et.setTypeface(font);
+        et.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 24);
+        et.setTextColor(theme.line);
+        et.setHintTextColor(blend(theme.line, theme.win, 0.55f));
+        et.setHint(tr("type an app name…", "digite o nome do app…"));
+        et.setSingleLine(true);
+        et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+        et.setBackground(new BoxDrawable(theme.light, true, false));
+        int p = Math.round(10 * d);
+        et.setPadding(p, Math.round(6 * d), p, Math.round(6 * d));
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(p, p, p, Math.round(4 * d));
+        frame.addView(et, lp);
+
+        final ResultsView results = new ResultsView();
+        android.widget.LinearLayout.LayoutParams rlp = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.setMargins(p, Math.round(4 * d), p, 0);
+        frame.addView(results, rlp);
+
+        et.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                results.setQuery(s.toString());
+            }
+        });
+        et.setOnEditorActionListener(new android.widget.TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(android.widget.TextView v, int actionId, android.view.KeyEvent event) {
+                results.activate(0);
+                return true;
+            }
+        });
+
+        final android.app.Dialog dlg = showPixelDialog(frame, true);
+        popupView = results;
+        popupTitle = title;
+        title.onClose = new Runnable() {
+            @Override
+            public void run() {
+                dlg.dismiss();
+            }
+        };
+        android.view.Window w = dlg.getWindow();
+        if (w != null) {
+            w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                    | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
+        }
+        et.requestFocus();
+    }
+
+    final class ResultsView extends View {
+        static final int MAX_ROWS = 6;
+        final List<Hit> hits = new ArrayList<>();
+        String query = "";
+        int pressedRow = -1;
+        final GestureDetector gd;
+
+        ResultsView() {
+            super(HomeView.this.getContext());
+            gd = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
+                @Override
+                public boolean onDown(MotionEvent e) {
+                    pressedRow = rowAt(e.getY());
+                    invalidate();
+                    return true;
+                }
+
+                @Override
+                public boolean onSingleTapUp(MotionEvent e) {
+                    int r = rowAt(e.getY());
+                    pressedRow = -1;
+                    invalidate();
+                    activate(r);
+                    return true;
+                }
+
+                @Override
+                public void onLongPress(MotionEvent e) {
+                    int r = rowAt(e.getY());
+                    pressedRow = -1;
+                    invalidate();
+                    if (r >= 0 && r < shownHits()) {
+                        AppEntry a = hits.get(r).entry;
+                        if (a.groupId == null) showTileOptions(a);
+                    }
+                }
+            });
+        }
+
+        float rowH() {
+            return 44 * d;
+        }
+
+        int shownHits() {
+            return Math.min(MAX_ROWS, hits.size());
+        }
+
+        int rowCount() {
+            if (query.trim().isEmpty()) return 1;           // hint row
+            return Math.max(1, shownHits()) + 1;            // results (or "nothing") + store row
+        }
+
+        int rowAt(float y) {
+            int r = (int) (y / rowH());
+            return r >= 0 && r < rowCount() ? r : -1;
+        }
+
+        void setQuery(String q) {
+            query = q;
+            hits.clear();
+            hits.addAll(search(q));
+            requestLayout();
+            invalidate();
+        }
+
+        void activate(int r) {
+            if (r < 0 || query.trim().isEmpty()) return;
+            int n = shownHits();
+            if (r < n) {
+                AppEntry a = hits.get(r).entry;
+                dismissPopup();
+                if (a.groupId != null) openGroup(a.groupId);
+                else launchApp(a);
+            } else if (r == rowCount() - 1) {
+                dismissPopup();
+                openStoreSearch(query.trim());
+            }
+        }
+
+        @Override
+        protected void onMeasure(int ws, int hs) {
+            setMeasuredDimension(MeasureSpec.getSize(ws), Math.round(rowCount() * rowH()));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float rh = rowH();
+            float ts = 22 * sp;
+            int faded = blend(theme.line, theme.win, 0.5f);
+            if (query.trim().isEmpty()) {
+                RectF r = new RectF(0, 0, getWidth(), rh);
+                label(c, tr("tip: typos are ok ♥", "dica: pode errar a letra ♥"), 8 * d, baseline(r, ts), ts,
+                        faded, Paint.Align.LEFT);
+                return;
+            }
+            int n = shownHits();
+            for (int i = 0; i < rowCount(); i++) {
+                RectF r = new RectF(0, i * rh, getWidth(), (i + 1) * rh);
+                if (i == pressedRow || (i == 0 && n > 0 && pressedRow < 0)) {
+                    // first result is highlighted: it is what "Go" on the keyboard opens
+                    rect(c, r.left, r.top, r.right, r.bottom, theme.line);
+                    rect(c, r.left + u, r.top + u, r.right - u, r.bottom - u,
+                            i == pressedRow ? theme.accent : blend(theme.accent, theme.win, 0.55f));
+                }
+                float is = 32 * d;
+                RectF ib = new RectF(r.left + 6 * d, r.centerY() - is / 2, r.left + 6 * d + is, r.centerY() + is / 2);
+                float tx = ib.right + 10 * d;
+                float by = baseline(r, ts);
+                if (i < n) {
+                    Hit h = hits.get(i);
+                    drawIcon(c, ib, h.entry, i % 2 == 0 ? theme.iconA : theme.iconB);
+                    String tag = h.score < 400 ? tr("similar", "parecido") : null;
+                    float tagW = 0;
+                    if (tag != null) {
+                        text.setTextSize(18 * sp);
+                        tagW = text.measureText(tag) + 10 * d;
+                        label(c, tag, r.right - 8 * d, baseline(r, 18 * sp), 18 * sp, faded, Paint.Align.RIGHT);
+                    }
+                    text.setTextSize(ts);
+                    CharSequence s = TextUtils.ellipsize(h.entry.label, text, r.right - tx - tagW - 8 * d,
+                            TextUtils.TruncateAt.END);
+                    label(c, s.toString(), tx, by, ts, theme.line, Paint.Align.LEFT);
+                } else if (i == 0 && n == 0) {
+                    label(c, tr("nothing found :(", "nada encontrado :("), tx, by, ts, faded, Paint.Align.LEFT);
+                } else {
+                    AppEntry store = essentials.get(8);
+                    drawIcon(c, ib, store, theme.iconB);
+                    text.setTextSize(ts);
+                    String s = tr("Search \"", "Procurar \"") + query.trim() + tr("\" in Store", "\" na Loja");
+                    CharSequence e = TextUtils.ellipsize(s, text, r.right - tx - 8 * d, TextUtils.TruncateAt.MIDDLE);
+                    label(c, e.toString(), tx, by, ts, theme.line, Paint.Align.LEFT);
+                }
+                if (i < rowCount() - 1) {
+                    rect(c, r.left + 4 * d, r.bottom - u / 2f, r.right - 4 * d, r.bottom + u / 2f,
+                            blend(theme.win, theme.line, 0.12f));
+                }
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            gd.onTouchEvent(e);
+            int a = e.getActionMasked();
+            if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) && pressedRow >= 0) {
+                pressedRow = -1;
+                invalidate();
+            }
+            return true;
+        }
+    }
+
+    // -------------------------------------------------------- group window
+
+    void openGroup(final String gid) {
+        closeMenu();
+        dismissPopup();
+        final TitleView title = new TitleView(groupName(gid), theme.title2, FOLDER, theme.line);
+        android.widget.LinearLayout frame = windowFrame(title);
+        GroupView gv = new GroupView(gid);
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        int p = Math.round(10 * d);
+        lp.setMargins(p, p, p, 0);
+        frame.addView(gv, lp);
+        final android.app.Dialog dlg = showPixelDialog(frame, false);
+        popupView = gv;
+        popupTitle = title;
+        title.onClose = new Runnable() {
+            @Override
+            public void run() {
+                dlg.dismiss();
+            }
+        };
+    }
+
+    final class GroupView extends View {
+        final String gid;
+        List<AppEntry> items = new ArrayList<>();
+        final RectF bAdd = new RectF(), bRename = new RectF(), bDelete = new RectF();
+        int pressedT = -1; // tile index, or 1000/1001/1002 for the buttons
+        final GestureDetector gd;
+        float tw, th, g;
+
+        GroupView(String gid) {
+            super(HomeView.this.getContext());
+            this.gid = gid;
+            gd = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
+                @Override
+                public boolean onDown(MotionEvent e) {
+                    pressedT = hit(e.getX(), e.getY());
+                    invalidate();
+                    return true;
+                }
+
+                @Override
+                public boolean onSingleTapUp(MotionEvent e) {
+                    int t = hit(e.getX(), e.getY());
+                    pressedT = -1;
+                    invalidate();
+                    if (t >= 0 && t < items.size()) {
+                        dismissPopup();
+                        launchApp(items.get(t));
+                    } else if (t == 1000) {
+                        editGroupApps(GroupView.this.gid);
+                    } else if (t == 1001) {
+                        renameGroup(GroupView.this.gid);
+                    } else if (t == 1002) {
+                        deleteGroup(GroupView.this.gid, new Runnable() {
+                            @Override
+                            public void run() {
+                                dismissPopup();
+                            }
+                        });
+                    }
+                    return true;
+                }
+
+                @Override
+                public void onLongPress(MotionEvent e) {
+                    int t = hit(e.getX(), e.getY());
+                    pressedT = -1;
+                    invalidate();
+                    if (t >= 0 && t < items.size()) {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                        showTileOptions(items.get(t));
+                    }
+                }
+            });
+        }
+
+        void compute(int w) {
+            items = groupEntries(gid);
+            g = 8 * d;
+            tw = (w - 2 * g) / 3f;
+            th = Math.max(tw * 0.92f, 84 * d);
+        }
+
+        int gridRows() {
+            return Math.max(1, (items.size() + 2) / 3);
+        }
+
+        @Override
+        protected void onMeasure(int ws, int hs) {
+            int w = MeasureSpec.getSize(ws);
+            compute(w);
+            float gridH = items.isEmpty() ? 60 * d : gridRows() * th + (gridRows() - 1) * g;
+            float h = gridH + 12 * d + 40 * d + 2 * u;
+            setMeasuredDimension(w, Math.round(h));
+        }
+
+        void tile(int i, RectF out) {
+            int c = i % 3, r = i / 3;
+            out.set(c * (tw + g), r * (th + g), c * (tw + g) + tw, r * (th + g) + th);
+        }
+
+        int hit(float x, float y) {
+            for (int i = 0; i < items.size(); i++) {
+                tile(i, tmp);
+                if (tmp.contains(x, y)) return i;
+            }
+            if (bAdd.contains(x, y)) return 1000;
+            if (bRename.contains(x, y)) return 1001;
+            if (bDelete.contains(x, y)) return 1002;
+            return -1;
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            int w = getWidth();
+            float ts = 20 * sp;
+            if (items.isEmpty()) {
+                RectF r = new RectF(0, 0, w, 60 * d);
+                label(c, tr("empty group — tap + apps", "grupo vazio — toque em + apps"), w / 2f,
+                        baseline(r, ts), ts, blend(theme.line, theme.win, 0.5f), Paint.Align.CENTER);
+            }
+            for (int i = 0; i < items.size(); i++) {
+                RectF r = new RectF();
+                tile(i, r);
+                drawTile(c, r, items.get(i), i, pressedT == i);
+            }
+            float by = getHeight() - 40 * d - 2 * u;
+            float bw = (w - 2 * g) / 3f;
+            bAdd.set(0, by, bw, by + 40 * d);
+            bRename.set(bw + g, by, 2 * bw + g, by + 40 * d);
+            bDelete.set(2 * bw + 2 * g, by, w, by + 40 * d);
+            box(c, bAdd, theme.title1, pressedT == 1000, false);
+            box(c, bRename, theme.win, pressedT == 1001, false);
+            box(c, bDelete, theme.win, pressedT == 1002, false);
+            label(c, tr("+ apps", "+ apps"), bAdd.centerX(), baseline(bAdd, ts), ts, theme.line, Paint.Align.CENTER);
+            label(c, tr("rename", "renomear"), bRename.centerX(), baseline(bRename, ts), ts, theme.line, Paint.Align.CENTER);
+            label(c, tr("delete", "apagar"), bDelete.centerX(), baseline(bDelete, ts), ts, theme.heart, Paint.Align.CENTER);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            gd.onTouchEvent(e);
+            int a = e.getActionMasked();
+            if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) && pressedT != -1) {
+                pressedT = -1;
+                invalidate();
+            }
+            return true;
         }
     }
 
