@@ -118,6 +118,21 @@ public class HomeView extends View {
             "..xxx..",
     };
 
+    static final String[] PLUS = {
+            "............",
+            "............",
+            ".....xx.....",
+            ".....xx.....",
+            ".....xx.....",
+            "..xxxxxxxx..",
+            "..xxxxxxxx..",
+            ".....xx.....",
+            ".....xx.....",
+            ".....xx.....",
+            "............",
+            "............",
+    };
+
     static final String[] CAT_TOP = {
             "................",
             ".o.........o....",
@@ -285,6 +300,9 @@ public class HomeView extends View {
         String label;
         ComponentName component; // null for built-in shortcuts
         int essential = -1;
+        String key;          // "ess:N" or a flattened component name
+        int favIndex = -1;   // position in the custom menu, -1 if not a favorite
+        boolean addTile;     // the "+" slot at the end of the custom menu
         ResolveInfo info;
         Bitmap icon;
         boolean iconLoading;
@@ -305,17 +323,26 @@ public class HomeView extends View {
     static final int T_BATTERY = 10;
     static final int T_MENU_TITLE = 11;
     static final int T_OUTSIDE_MENU = 12;
+    static final int T_MMIN = 13;
+    static final int T_MCLOSE = 14;
+    static final int T_TASK_CLOCK = 15;
+    static final int T_TASK_MENU = 16;
     static final int T_TILE = 100;
     static final int T_MENU_ITEM = 1000;
 
     static final int MI_SETTINGS = 0;
     static final int MI_THEME = 1;
-    static final int MI_NAME = 2;
-    static final int MI_CLOCK = 3;
-    static final int MI_ALLAPPS = 4;
-    static final int MI_HOME = 5;
-    static final int MI_CREDITS = 6;
-    static final int MENU_COUNT = 7;
+    static final int MI_BACKGROUND = 2;
+    static final int MI_WALLPAPER = 3;
+    static final int MI_DESKTOP = 4;
+    static final int MI_CUSTOMIZE = 5;
+    static final int MI_NAME = 6;
+    static final int MI_CLOCK = 7;
+    static final int MI_HOME = 8;
+    static final int MI_CREDITS = 9;
+    static final int MENU_COUNT = 10;
+
+    static final int MAX_FAVS = 27;
 
     // ------------------------------------------------------------------- state
 
@@ -335,7 +362,9 @@ public class HomeView extends View {
     private int themeIndex;
     private String userName;
     private int use24h; // -1 system, 0 = 12h, 1 = 24h
-    private boolean clockCollapsed;
+    private boolean clockMin, menuMin, useWallpaper;
+    private final List<String> favKeys = new ArrayList<>();
+    private int favPageCount = 1;
 
     private final List<AppEntry> essentials = new ArrayList<>();
     private List<AppEntry> apps = new ArrayList<>();
@@ -361,6 +390,8 @@ public class HomeView extends View {
     private final RectF rBar = new RectF(), rStart = new RectF(), rBack = new RectF(), rNext = new RectF();
     private final RectF rDots = new RectF(), rBattery = new RectF(), rName = new RectF();
     private final RectF rPopup = new RectF();
+    private final RectF rMMin = new RectF(), rMClose = new RectF();
+    private final RectF rTaskClock = new RectF(), rTaskMenu = new RectF();
     private final RectF[] rItems = new RectF[MENU_COUNT];
     private float tileW, tileH, gap;
     private int cols = 3, rows = 3;
@@ -399,7 +430,10 @@ public class HomeView extends View {
         theme = THEMES[themeIndex];
         userName = prefs.getString("name", "lala");
         use24h = prefs.getInt("24h", -1);
-        clockCollapsed = prefs.getBoolean("clockCollapsed", false);
+        clockMin = prefs.getBoolean("clockMin", false);
+        menuMin = prefs.getBoolean("menuMin", false);
+        useWallpaper = prefs.getBoolean("wallpaper", true);
+        loadFavs();
 
         gestures = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -425,11 +459,9 @@ public class HomeView extends View {
                 invalidate();
                 if (t >= T_TILE && t < T_MENU_ITEM && !menuOpen) {
                     AppEntry a = tileAt(t - T_TILE);
-                    if (a != null && a.component != null) {
+                    if (a != null && !a.addTile) {
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                        Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:" + a.component.getPackageName()));
-                        launch(i);
+                        showTileOptions(a);
                     }
                 }
             }
@@ -437,6 +469,7 @@ public class HomeView extends View {
             @Override
             public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
                 if (menuOpen || e1 == null) return false;
+                if (menuMin && Math.abs(e2.getX() - e1.getX()) > Math.abs(e2.getY() - e1.getY())) return false;
                 float dx = e2.getX() - e1.getX();
                 float dy = e2.getY() - e1.getY();
                 if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 40 * d) {
@@ -536,6 +569,7 @@ public class HomeView extends View {
                     a.label = l == null ? ri.activityInfo.packageName : l.toString();
                     a.component = new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name);
                     a.info = ri;
+                    a.key = a.component.flattenToString();
                     out.add(a);
                 }
                 final Collator c = Collator.getInstance();
@@ -558,11 +592,225 @@ public class HomeView extends View {
         });
     }
 
+    // ---------------------------------------------------------- custom menu
+
+    private void loadFavs() {
+        favKeys.clear();
+        String s = prefs.getString("favs", null);
+        if (s == null) {
+            for (int i = 0; i < ICONS.length; i++) favKeys.add("ess:" + i);
+        } else if (!s.isEmpty()) {
+            for (String k : s.split("\n")) if (!k.isEmpty()) favKeys.add(k);
+        }
+    }
+
+    private void saveFavs() {
+        prefs.edit().putString("favs", TextUtils.join("\n", favKeys)).apply();
+        rebuildPages();
+        invalidate();
+    }
+
+    private static String keyOf(AppEntry a) {
+        return a.essential >= 0 ? "ess:" + a.essential : a.component.flattenToString();
+    }
+
+    /** Builds the entry shown in the custom menu for a stored key, or null if the app is gone. */
+    private AppEntry resolveFav(String key, int index) {
+        AppEntry src = null;
+        if (key.startsWith("ess:")) {
+            try {
+                int n = Integer.parseInt(key.substring(4));
+                if (n >= 0 && n < essentials.size()) src = essentials.get(n);
+            } catch (NumberFormatException ignored) {
+            }
+        } else {
+            for (AppEntry a : apps) {
+                if (key.equals(a.key)) {
+                    src = a;
+                    break;
+                }
+            }
+        }
+        if (src == null) return null;
+        AppEntry f = new AppEntry();
+        f.essential = src.essential;
+        f.component = src.component;
+        f.info = src.info;
+        f.icon = src.icon;
+        f.key = key;
+        f.favIndex = index;
+        String custom = prefs.getString("label:" + key, null);
+        f.label = custom != null ? custom : src.label;
+        return f;
+    }
+
+    private List<String> allChoiceKeys(List<String> labels) {
+        List<String> keys = new ArrayList<>();
+        for (AppEntry a : essentials) {
+            keys.add("ess:" + a.essential);
+            labels.add("✿ " + a.label);
+        }
+        for (AppEntry a : apps) {
+            keys.add(a.key);
+            labels.add(a.label);
+        }
+        return keys;
+    }
+
+    /** Lets the user pick any app; replaces slot {@code index} or appends when index < 0. */
+    private void pickApp(final int index) {
+        final List<String> labels = new ArrayList<>();
+        final List<String> keys = allChoiceKeys(labels);
+        new AlertDialog.Builder(getContext())
+                .setTitle(index < 0 ? tr("Add to menu", "Adicionar ao menu") : tr("Swap app", "Trocar app"))
+                .setItems(labels.toArray(new CharSequence[0]), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String k = keys.get(which);
+                        if (index < 0 || index >= favKeys.size()) {
+                            if (favKeys.size() < MAX_FAVS) favKeys.add(k);
+                        } else {
+                            prefs.edit().remove("label:" + favKeys.get(index)).apply();
+                            favKeys.set(index, k);
+                        }
+                        saveFavs();
+                    }
+                })
+                .setNegativeButton(tr("Cancel", "Cancelar"), null)
+                .show();
+    }
+
+    private void showTileOptions(final AppEntry a) {
+        final List<String> opts = new ArrayList<>();
+        final List<Integer> ids = new ArrayList<>();
+        if (a.favIndex >= 0) {
+            opts.add(tr("Swap app…", "Trocar app…")); ids.add(1);
+            opts.add(tr("Rename…", "Renomear…")); ids.add(2);
+            if (a.favIndex > 0) { opts.add(tr("◀ Move left", "◀ Mover p/ esquerda")); ids.add(3); }
+            if (a.favIndex < favKeys.size() - 1) { opts.add(tr("Move right ▶", "Mover p/ direita ▶")); ids.add(4); }
+            opts.add(tr("Remove from menu", "Remover do menu")); ids.add(5);
+        } else {
+            boolean already = favKeys.contains(keyOf(a));
+            if (!already) { opts.add(tr("Add to menu ♥", "Adicionar ao menu ♥")); ids.add(6); }
+        }
+        if (a.component != null) { opts.add(tr("App info", "Informações do app")); ids.add(7); }
+        if (opts.isEmpty()) return;
+        new AlertDialog.Builder(getContext())
+                .setTitle(a.label)
+                .setItems(opts.toArray(new CharSequence[0]), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        int id = ids.get(which);
+                        int i = a.favIndex;
+                        switch (id) {
+                            case 1:
+                                pickApp(i);
+                                break;
+                            case 2:
+                                renameFav(a);
+                                break;
+                            case 3:
+                                Collections.swap(favKeys, i, i - 1);
+                                saveFavs();
+                                break;
+                            case 4:
+                                Collections.swap(favKeys, i, i + 1);
+                                saveFavs();
+                                break;
+                            case 5:
+                                prefs.edit().remove("label:" + favKeys.get(i)).apply();
+                                favKeys.remove(i);
+                                saveFavs();
+                                break;
+                            case 6:
+                                if (favKeys.size() >= MAX_FAVS) {
+                                    toast(tr("menu is full", "o menu está cheio"));
+                                } else {
+                                    favKeys.add(keyOf(a));
+                                    saveFavs();
+                                    toast(tr("added to menu ♥", "adicionado ao menu ♥"));
+                                }
+                                break;
+                            case 7:
+                                launch(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:" + a.component.getPackageName())));
+                                break;
+                            default:
+                                break;
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private void renameFav(final AppEntry a) {
+        final EditText et = new EditText(getContext());
+        et.setSingleLine(true);
+        et.setText(a.label);
+        et.setSelection(a.label.length());
+        et.setFilters(new InputFilter[]{new InputFilter.LengthFilter(20)});
+        new AlertDialog.Builder(getContext())
+                .setTitle(tr("Rename", "Renomear"))
+                .setView(et)
+                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String s = et.getText().toString().trim();
+                        if (s.isEmpty()) prefs.edit().remove("label:" + a.key).apply();
+                        else prefs.edit().putString("label:" + a.key, s).apply();
+                        rebuildPages();
+                        invalidate();
+                    }
+                })
+                .setNegativeButton(tr("Cancel", "Cancelar"), null)
+                .show();
+    }
+
+    private void showCustomizeHelp() {
+        new AlertDialog.Builder(getContext())
+                .setTitle(tr("Customize menu", "Personalizar menu"))
+                .setMessage(tr(
+                        "• Tap the + tile to add any app\n• Long-press an app in the menu to swap, rename, move or remove it\n• Long-press an app in the app pages to add it to the menu",
+                        "• Toque no quadrado + para adicionar qualquer app\n• Segure um app do menu para trocar, renomear, mover ou remover\n• Segure um app nas páginas de apps para adicioná-lo ao menu"))
+                .setPositiveButton(tr("Add app", "Adicionar app"), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (favKeys.size() >= MAX_FAVS) toast(tr("menu is full", "o menu está cheio"));
+                        else pickApp(-1);
+                    }
+                })
+                .setNeutralButton(tr("Reset", "Restaurar padrão"), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        SharedPreferences.Editor ed = prefs.edit();
+                        for (String k : favKeys) ed.remove("label:" + k);
+                        ed.remove("favs").apply();
+                        loadFavs();
+                        rebuildPages();
+                        goPage(0);
+                        invalidate();
+                    }
+                })
+                .setNegativeButton("OK", null)
+                .show();
+    }
+
     private void rebuildPages() {
         pages.clear();
         int per = Math.max(1, cols * rows);
         List<AppEntry> cur = new ArrayList<>();
-        for (AppEntry a : essentials) {
+        List<AppEntry> favs = new ArrayList<>();
+        for (int i = 0; i < favKeys.size(); i++) {
+            AppEntry f = resolveFav(favKeys.get(i), i);
+            if (f != null) favs.add(f);
+        }
+        if (favKeys.size() < MAX_FAVS) {
+            AppEntry add = new AppEntry();
+            add.addTile = true;
+            add.label = tr("add", "adicionar");
+            favs.add(add);
+        }
+        for (AppEntry a : favs) {
             if (cur.size() == per) {
                 pages.add(cur);
                 cur = new ArrayList<>();
@@ -570,6 +818,7 @@ public class HomeView extends View {
             cur.add(a);
         }
         if (!cur.isEmpty()) pages.add(cur);
+        favPageCount = pages.size();
         cur = new ArrayList<>();
         for (AppEntry a : apps) {
             if (cur.size() == per) {
@@ -583,8 +832,7 @@ public class HomeView extends View {
     }
 
     private int firstAppPage() {
-        int per = Math.max(1, cols * rows);
-        return (essentials.size() + per - 1) / per;
+        return favPageCount;
     }
 
     private AppEntry tileAt(int idx) {
@@ -593,7 +841,14 @@ public class HomeView extends View {
         return idx >= 0 && idx < p.size() ? p.get(idx) : null;
     }
 
+    private final java.util.HashMap<String, Bitmap> iconCache = new java.util.HashMap<>();
+
     private void loadIcon(final AppEntry a) {
+        Bitmap cached = a.key == null ? null : iconCache.get(a.key);
+        if (cached != null) {
+            a.icon = cached;
+            return;
+        }
         if (a.iconLoading || a.info == null) return;
         a.iconLoading = true;
         final PackageManager pm = getContext().getPackageManager();
@@ -615,6 +870,7 @@ public class HomeView extends View {
                     @Override
                     public void run() {
                         a.icon = fb;
+                        if (fb != null && a.key != null) iconCache.put(a.key, fb);
                         invalidate();
                     }
                 });
@@ -730,7 +986,8 @@ public class HomeView extends View {
         }
         if (t >= T_TILE && t < T_MENU_ITEM) {
             AppEntry a = tileAt(t - T_TILE);
-            if (a != null) launchApp(a);
+            if (a != null && a.addTile) pickApp(-1);
+            else if (a != null) launchApp(a);
             return;
         }
         switch (t) {
@@ -755,16 +1012,14 @@ public class HomeView extends View {
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 break;
             case T_MIN:
-            case T_MENU_TITLE:
-                if (t == T_MIN || clockCollapsed) {
-                    clockCollapsed = !clockCollapsed;
-                    prefs.edit().putBoolean("clockCollapsed", clockCollapsed).apply();
-                    relayout();
-                }
-                break;
             case T_CLOSE:
-                toast(tr("can't close me! ♥", "não dá pra me fechar! ♥"));
-                heartUntil = System.currentTimeMillis() + 1500;
+            case T_TASK_CLOCK:
+                setMinimized(!clockMin, menuMin);
+                break;
+            case T_MMIN:
+            case T_MCLOSE:
+            case T_TASK_MENU:
+                setMinimized(clockMin, !menuMin);
                 break;
             case T_NAME:
                 askName();
@@ -798,9 +1053,30 @@ public class HomeView extends View {
                 prefs.edit().putInt("24h", use24h).apply();
                 invalidate();
                 break;
-            case MI_ALLAPPS:
+            case MI_BACKGROUND:
+                useWallpaper = !useWallpaper;
+                prefs.edit().putBoolean("wallpaper", useWallpaper).apply();
+                invalidate();
+                break;
+            case MI_WALLPAPER:
                 closeMenu();
-                goPage(Math.min(firstAppPage(), pages.size() - 1));
+                if (!useWallpaper) {
+                    useWallpaper = true;
+                    prefs.edit().putBoolean("wallpaper", true).apply();
+                }
+                launch(Intent.createChooser(new Intent(Intent.ACTION_SET_WALLPAPER),
+                        tr("Choose wallpaper", "Escolher papel de parede")));
+                break;
+            case MI_DESKTOP:
+                closeMenu();
+                if (clockMin && menuMin) setMinimized(false, false);
+                else setMinimized(true, true);
+                break;
+            case MI_CUSTOMIZE:
+                closeMenu();
+                goPage(0);
+                if (menuMin) setMinimized(clockMin, false);
+                showCustomizeHelp();
                 break;
             case MI_HOME:
                 closeMenu();
@@ -811,8 +1087,8 @@ public class HomeView extends View {
                 new AlertDialog.Builder(getContext())
                         .setTitle("LALA Home ♥")
                         .setMessage(tr(
-                                "A cozy pixel launcher.\n\nFont: VT323 by Peter Hull (SIL Open Font License).\nPixel art & code: made with love.\n\nTips:\n• swipe left/right to change pages\n• long-press an app for app info\n• swipe down to open notifications\n• tap the cat ♥",
-                                "Um launcher pixel aconchegante.\n\nFonte: VT323 de Peter Hull (SIL Open Font License).\nPixel art e código: feitos com carinho.\n\nDicas:\n• deslize para os lados para trocar de página\n• segure um app para ver as informações\n• deslize para baixo para abrir as notificações\n• toque no gatinho ♥"))
+                                "A cozy pixel launcher.\n\nFont: VT323 by Peter Hull (SIL Open Font License).\nPixel art & code: made with love.\n\nTips:\n• swipe left/right to change pages\n• long-press an app to customize the menu\n• _ or x minimizes a window to the taskbar\n• swipe down to open notifications\n• tap the cat ♥",
+                                "Um launcher pixel aconchegante.\n\nFonte: VT323 de Peter Hull (SIL Open Font License).\nPixel art e código: feitos com carinho.\n\nDicas:\n• deslize para os lados para trocar de página\n• segure um app para personalizar o menu\n• _ ou x minimiza a janela para a barra de baixo\n• deslize para baixo para abrir as notificações\n• toque no gatinho ♥"))
                         .setPositiveButton("OK", null)
                         .show();
                 break;
@@ -844,6 +1120,13 @@ public class HomeView extends View {
                 .show();
     }
 
+    private void setMinimized(boolean clock, boolean menu) {
+        clockMin = clock;
+        menuMin = menu;
+        prefs.edit().putBoolean("clockMin", clockMin).putBoolean("menuMin", menuMin).apply();
+        relayout();
+    }
+
     private boolean is24h() {
         if (use24h < 0) return DateFormat.is24HourFormat(getContext());
         return use24h == 1;
@@ -866,7 +1149,7 @@ public class HomeView extends View {
         rTop.set(0, 0, W, 30 * d);
         float y = rTop.bottom + 10 * d;
 
-        float clockH = clockCollapsed ? titleH + 2 * u : Math.min(160 * d, H * 0.22f);
+        float clockH = Math.min(160 * d, H * 0.22f);
         rClock.set(pad, y, W - pad, y + clockH);
         rClockTitle.set(rClock.left + u, rClock.top + u, rClock.right - u, rClock.top + titleH);
         float bs = titleH - 10 * d;
@@ -891,8 +1174,25 @@ public class HomeView extends View {
         rBack.set(rNext.left - 6 * d - nbw, rStart.top, rNext.left - 6 * d, rStart.bottom);
         rDots.set(rStart.right + 6 * d, rStart.top, rBack.left - 6 * d, rStart.bottom);
 
-        rMenu.set(pad, rClock.bottom + 12 * d, W - pad, rBar.top - 12 * d);
+        // taskbar buttons for minimised windows
+        float taskRight = menuMin ? W - bp : rBack.left - 6 * d;
+        int nTasks = (clockMin ? 1 : 0) + (menuMin ? 1 : 0);
+        float tw = nTasks == 0 ? 0 : Math.min(104 * d, (taskRight - rStart.right - 6 * d * (nTasks + 1)) / nTasks);
+        float tx = rStart.right + 6 * d;
+        rTaskClock.setEmpty();
+        rTaskMenu.setEmpty();
+        if (clockMin) {
+            rTaskClock.set(tx, rStart.top, tx + tw, rStart.bottom);
+            tx += tw + 6 * d;
+        }
+        if (menuMin) rTaskMenu.set(tx, rStart.top, tx + tw, rStart.bottom);
+
+        float menuTop = clockMin ? y : rClock.bottom + 12 * d;
+        rMenu.set(pad, menuTop, W - pad, rBar.top - 12 * d);
         rMenuTitle.set(rMenu.left + u, rMenu.top + u, rMenu.right - u, rMenu.top + titleH);
+        rMClose.set(rMenuTitle.right - 6 * d - bs, rMenuTitle.centerY() - bs / 2,
+                rMenuTitle.right - 6 * d, rMenuTitle.centerY() + bs / 2);
+        rMMin.set(rMClose.left - 6 * d - bs, rMClose.top, rMClose.left - 6 * d, rMClose.bottom);
         float gp = 10 * d;
         rGrid.set(rMenu.left + gp, rMenuTitle.bottom + gp, rMenu.right - gp, rMenu.bottom - gp);
 
@@ -908,7 +1208,7 @@ public class HomeView extends View {
         rBattery.set(W * 0.6f, 0, W, rTop.bottom);
 
         // start menu popup
-        float itemH = 40 * d;
+        float itemH = Math.min(40 * d, (rBar.top - rTop.bottom - titleH - 30 * d) / MENU_COUNT);
         float pw = Math.min(W * 0.78f, 300 * d);
         float ph = titleH + MENU_COUNT * itemH + 12 * d;
         rPopup.set(rStart.left, rBar.top - ph + 14 * d, rStart.left + pw, rBar.top + 14 * d);
@@ -942,19 +1242,25 @@ public class HomeView extends View {
             return T_OUTSIDE_MENU;
         }
         if (rStart.contains(x, y)) return T_START;
-        if (rBack.contains(x, y)) return T_BACK;
-        if (rNext.contains(x, y)) return T_NEXT;
-        if (grow(rMin, 6 * d).contains(x, y)) return T_MIN;
-        if (grow(rClose, 6 * d).contains(x, y)) return T_CLOSE;
-        if (!clockCollapsed) {
+        if (clockMin && rTaskClock.contains(x, y)) return T_TASK_CLOCK;
+        if (menuMin && rTaskMenu.contains(x, y)) return T_TASK_MENU;
+        if (!menuMin && rBack.contains(x, y)) return T_BACK;
+        if (!menuMin && rNext.contains(x, y)) return T_NEXT;
+        if (!clockMin) {
+            if (grow(rMin, 6 * d).contains(x, y)) return T_MIN;
+            if (grow(rClose, 6 * d).contains(x, y)) return T_CLOSE;
             if (rPet.contains(x, y)) return T_PET;
             if (rTime.contains(x, y)) return T_CLOCK;
             if (rDate.contains(x, y)) return T_DATE;
         }
-        if (rMenuTitle.contains(x, y)) return T_MENU_TITLE;
+        if (!menuMin) {
+            if (grow(rMMin, 6 * d).contains(x, y)) return T_MMIN;
+            if (grow(rMClose, 6 * d).contains(x, y)) return T_MCLOSE;
+            if (rMenuTitle.contains(x, y)) return T_MENU_TITLE;
+        }
         if (rName.contains(x, y)) return T_NAME;
         if (rBattery.contains(x, y)) return T_BATTERY;
-        if (rGrid.contains(x, y) && page < pages.size()) {
+        if (!menuMin && rGrid.contains(x, y) && page < pages.size()) {
             List<AppEntry> p = pages.get(page);
             for (int i = 0; i < p.size(); i++) {
                 tileRect(i, tmp);
@@ -1056,13 +1362,14 @@ public class HomeView extends View {
         if (W == 0) return;
         drawBackground(c);
         drawTopBar(c);
-        drawClock(c);
-        drawMenu(c);
+        if (!clockMin) drawClock(c);
+        if (!menuMin) drawMenu(c);
         drawBottomBar(c);
         if (menuOpen) drawStartMenu(c);
     }
 
     private void drawBackground(Canvas c) {
+        if (useWallpaper) return; // the system wallpaper shows through the transparent window
         c.drawColor(theme.bg1);
         float cell = 18 * d;
         fill.setColor(theme.bg2);
@@ -1132,13 +1439,10 @@ public class HomeView extends View {
         label(c, name, ix + 7 * px + 8 * d, baseline(title, ts), ts, theme.line, Paint.Align.LEFT);
     }
 
-    private void drawClock(Canvas c) {
-        box(c, rClock, theme.win, false, true);
-        drawWindowTitle(c, rClockTitle, "clock.exe", theme.title1, true);
-
-        // _ and x buttons
-        box(c, rMin, theme.win, pressed == T_MIN, false);
-        box(c, rClose, theme.win, pressed == T_CLOSE, false);
+    /** The "_" (minimise) and "x" buttons of a window title bar; both minimise to the taskbar. */
+    private void winButtons(Canvas c, RectF rMin, RectF rClose, boolean pMin, boolean pClose) {
+        box(c, rMin, theme.win, pMin, false);
+        box(c, rClose, theme.win, pClose, false);
         float a = rMin.width() * 0.28f;
         rect(c, rMin.centerX() - a, rMin.bottom - 4 * u - u, rMin.centerX() + a, rMin.bottom - 4 * u, theme.line);
         float s = rClose.width() * 0.25f;
@@ -1146,13 +1450,26 @@ public class HomeView extends View {
             rect(c, rClose.centerX() + k, rClose.centerY() + k, rClose.centerX() + k + u, rClose.centerY() + k + u, theme.line);
             rect(c, rClose.centerX() + k, rClose.centerY() - k, rClose.centerX() + k + u, rClose.centerY() - k + u, theme.line);
         }
-        if (clockCollapsed) {
-            // show a tiny time in the title bar when minimised
-            String t = timeString();
-            float ts = 22 * sp;
-            label(c, t, rMin.left - 10 * d, baseline(rClockTitle, ts), ts, theme.line, Paint.Align.RIGHT);
-            return;
-        }
+    }
+
+    private void taskButton(Canvas c, RectF r, String name, boolean heartIcon, boolean down) {
+        box(c, r, down ? theme.accent : theme.win, down, false);
+        float px = Math.max(1, Math.round(2 * d));
+        float ix = r.left + 8 * d;
+        if (heartIcon) art(c, HEART, ix, r.centerY() - 3 * px, px, theme.heart);
+        else art(c, FLOWER, ix, r.centerY() - 3.5f * px, px, theme.line);
+        float ts = 20 * sp;
+        text.setTextSize(ts);
+        float avail = r.right - 6 * d - (ix + 7 * px + 6 * d);
+        CharSequence s = TextUtils.ellipsize(name, text, avail, TextUtils.TruncateAt.END);
+        label(c, s.toString(), ix + 7 * px + 6 * d, baseline(r, ts), ts, theme.line, Paint.Align.LEFT);
+    }
+
+    private void drawClock(Canvas c) {
+        box(c, rClock, theme.win, false, true);
+        drawWindowTitle(c, rClockTitle, "clock.exe", theme.title1, true);
+
+        winButtons(c, rMin, rClose, pressed == T_MIN, pressed == T_CLOSE);
 
         Date now = new Date();
         String time = timeString();
@@ -1202,9 +1519,10 @@ public class HomeView extends View {
         box(c, rMenu, theme.win, false, true);
         String title = page >= firstAppPage() ? tr("apps", "apps") : "menu";
         drawWindowTitle(c, rMenuTitle, title, theme.title2, false);
+        winButtons(c, rMMin, rMClose, pressed == T_MMIN, pressed == T_MCLOSE);
         if (pages.size() > 1) {
             float ts = 18 * sp;
-            label(c, (page + 1) + "/" + pages.size(), rMenuTitle.right - 10 * d,
+            label(c, (page + 1) + "/" + pages.size(), rMMin.left - 8 * d,
                     baseline(rMenuTitle, ts), ts, theme.line, Paint.Align.RIGHT);
         }
         if (page >= pages.size()) return;
@@ -1226,7 +1544,7 @@ public class HomeView extends View {
         box(c, r, down ? darker(theme.win, 0.95f) : theme.win, down, !down);
 
         float ns = 18 * sp;
-        label(c, String.valueOf(idx + 1), r.left + 7 * d, r.top + 6 * d + ns * 0.7f, ns, theme.line, Paint.Align.LEFT);
+        if (!a.addTile) label(c, String.valueOf(idx + 1), r.left + 7 * d, r.top + 6 * d + ns * 0.7f, ns, theme.line, Paint.Align.LEFT);
 
         float labelSize = Math.min(19 * sp, tileW / 6.2f);
         float iconS = Math.min(tileW * 0.40f, r.height() - labelSize - 26 * d);
@@ -1240,7 +1558,10 @@ public class HomeView extends View {
         RectF ib = new RectF(r.centerX() - iconS / 2, top, r.centerX() + iconS / 2, top + iconS);
 
         int iconBg = (idx % 2 == 0) ? theme.iconA : theme.iconB;
-        if (a.essential >= 0) {
+        if (a.addTile) {
+            box(c, ib, theme.win, true, false);
+            art(c, PLUS, ib.left + 2 * cell, ib.top + 2 * cell, cell, blend(theme.line, theme.win, 0.35f));
+        } else if (a.essential >= 0) {
             box(c, ib, iconBg, false, false);
             art(c, ICONS[a.essential], ib.left + 2 * cell, ib.top + 2 * cell, cell, theme.line);
         } else {
@@ -1272,15 +1593,19 @@ public class HomeView extends View {
         float ts = 24 * sp;
         label(c, "Start", fx + 7 * px + 8 * d, baseline(rStart, ts), ts, theme.line, Paint.Align.LEFT);
 
+        if (clockMin) taskButton(c, rTaskClock, timeString(), true, pressed == T_TASK_CLOCK);
+        if (menuMin) taskButton(c, rTaskMenu, "menu", false, pressed == T_TASK_MENU);
+        if (menuMin) return;
+
         box(c, rBack, theme.win, pressed == T_BACK, false);
         box(c, rNext, theme.win, pressed == T_NEXT, false);
         float bs = 20 * sp;
         label(c, "back", rBack.centerX(), baseline(rBack, bs), bs, theme.line, Paint.Align.CENTER);
         label(c, "next", rNext.centerX(), baseline(rNext, bs), bs, theme.line, Paint.Align.CENTER);
 
-        // page dots
+        // page dots (the clock's taskbar button takes their place when minimised)
         int n = pages.size();
-        if (n <= 0) return;
+        if (n <= 0 || clockMin) return;
         float small = 6 * d, big = 16 * d, sgap = 7 * d;
         int shown = Math.min(n, 7);
         int first = Math.max(0, Math.min(page - shown / 2, n - shown));
@@ -1318,7 +1643,12 @@ public class HomeView extends View {
         items[MI_THEME] = tr("Theme: ", "Tema: ") + theme.name;
         items[MI_NAME] = tr("Name: ", "Nome: ") + userName;
         items[MI_CLOCK] = tr("Clock: ", "Relógio: ") + (is24h() ? "24h" : "12h");
-        items[MI_ALLAPPS] = tr("All apps", "Todos os apps");
+        items[MI_BACKGROUND] = tr("Background: ", "Fundo: ")
+                + (useWallpaper ? tr("wallpaper", "papel de parede") : tr("pattern", "xadrez"));
+        items[MI_WALLPAPER] = tr("Change wallpaper…", "Trocar papel de parede…");
+        items[MI_DESKTOP] = (clockMin && menuMin) ? tr("Restore windows", "Restaurar janelas")
+                : tr("Show desktop", "Mostrar área de trabalho");
+        items[MI_CUSTOMIZE] = tr("Customize menu…", "Personalizar menu…");
         items[MI_HOME] = tr("Home app…", "App de início…");
         items[MI_CREDITS] = tr("Credits", "Créditos");
 
